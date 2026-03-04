@@ -61,6 +61,7 @@ pub fn perform_manual_update(repo_owner: &str, repo_name: &str) -> anyhow::Resul
         .repo_owner(repo_owner)
         .repo_name(repo_name)
         .bin_name("yt_downloader")
+        .target("yt_downloader.exe")
         .show_download_progress(true)
         .current_version(cargo_crate_version!())
         .build()?

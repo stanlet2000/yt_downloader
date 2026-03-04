@@ -47,12 +47,18 @@ fn download_yt_dlp(path: &Path) -> io::Result<()> {
 }
 
 fn get_bin_path() -> io::Result<PathBuf> {
-    // 預期依賴資料夾的位置。目前放在與 `.exe` 同一層的 `bin` 目錄。
-    // 未來如果要改到 AppData，只需更改這邊的回傳值即可！
-    let mut dir = env::current_exe()?;
-    dir.pop();
-    dir.push("bin");
-    Ok(dir)
+    // 使用 directories 套件取得系統標準的應用程式資料夾 (例如 AppData\Local\yt_downloader)
+    if let Some(proj_dirs) = directories::ProjectDirs::from("", "", "yt_downloader") {
+        let mut dir = proj_dirs.data_local_dir().to_path_buf();
+        dir.push("bin");
+        Ok(dir)
+    } else {
+        // Fallback: 如果系統無法解析 AppData，退回原本在 .exe 旁邊生成的邏輯
+        let mut dir = env::current_exe()?;
+        dir.pop();
+        dir.push("bin");
+        Ok(dir)
+    }
 }
 
 fn get_bin_dir() -> io::Result<PathBuf> {
@@ -145,15 +151,42 @@ pub fn init() -> io::Result<PathBuf> {
 pub fn uninstall() -> io::Result<()> {
     println!("開始執行清理作業...");
 
-    let bin_path = get_bin_path()?;
-    if bin_path.exists() {
-        println!("正在移除附屬依賴檔案 ({})...", bin_path.display());
-        match fs::remove_dir_all(&bin_path) {
-            Ok(_) => println!("✅ 附屬檔案清理完畢！"),
-            Err(e) => eprintln!("❌ 無法清理附屬檔案: {}", e),
+    let mut cleaned_something = false;
+
+    // 清理 AppData 目錄 (例如 C:\Users\xxxx\AppData\Local\yt_downloader)
+    if let Some(proj_dirs) = directories::ProjectDirs::from("", "", "yt_downloader") {
+        if let Some(app_data_dir) = proj_dirs.data_local_dir().parent() {
+            if app_data_dir.exists() {
+                println!("正在移除應用程式資料夾 ({})...", app_data_dir.display());
+                match fs::remove_dir_all(app_data_dir) {
+                    Ok(_) => {
+                        println!("✅ 應用程式資料夾清理完畢！");
+                        cleaned_something = true;
+                    }
+                    Err(e) => eprintln!("❌ 無法清理應用程式資料夾: {}", e),
+                }
+            }
         }
-    } else {
-        println!("沒有找到需要清理的附屬檔案：{}", bin_path.display());
+    }
+
+    // 清理可能殘留的本地 bin 目錄 (為了相容舊版本)
+    if let Ok(mut local_bin) = env::current_exe() {
+        local_bin.pop();
+        local_bin.push("bin");
+        if local_bin.exists() {
+            println!("正在移除本地附屬依賴檔案 ({})...", local_bin.display());
+            match fs::remove_dir_all(&local_bin) {
+                Ok(_) => {
+                    println!("✅ 本地附屬檔案清理完畢！");
+                    cleaned_something = true;
+                }
+                Err(e) => eprintln!("❌ 無法清理本地附屬檔案: {}", e),
+            }
+        }
+    }
+
+    if !cleaned_something {
+         println!("沒有找到需要清理的附屬檔案。");
     }
 
     if let Ok(exe_path) = env::current_exe() {

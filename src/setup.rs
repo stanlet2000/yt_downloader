@@ -46,8 +46,17 @@ fn download_yt_dlp(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn get_bin_dir() -> io::Result<PathBuf> {
+    let mut dir = env::current_dir()?;
+    dir.push("bin");
+    if !dir.exists() {
+        fs::create_dir_all(&dir)?;
+    }
+    Ok(dir)
+}
+
 fn ensure_yt_dlp() -> io::Result<PathBuf> {
-    let mut bin_path = env::current_dir()?;
+    let mut bin_path = get_bin_dir()?;
     bin_path.push(YT_DLP_BIN);
 
     if !bin_path.exists() {
@@ -67,7 +76,8 @@ fn download_and_extract_zip(url: &str, zip_name: &str) -> io::Result<()> {
         io::Error::new(io::ErrorKind::Other, format!("Failed to download {}: {}", zip_name, e))
     })?;
 
-    let mut zip_path = env::current_dir()?;
+    let bin_dir = get_bin_dir()?;
+    let mut zip_path = bin_dir.clone();
     zip_path.push(zip_name);
 
     let mut out_file = File::create(&zip_path)?;
@@ -80,7 +90,7 @@ fn download_and_extract_zip(url: &str, zip_name: &str) -> io::Result<()> {
     println!("Extracting {}...", zip_name);
     let status = Command::new("powershell")
         .arg("-Command")
-        .arg(format!("Expand-Archive -Force -Path {} -DestinationPath .", zip_name))
+        .arg(format!("Expand-Archive -Force -Path '{}' -DestinationPath '{}'", zip_path.display(), bin_dir.display()))
         .status()?;
 
     if !status.success() {
@@ -96,11 +106,9 @@ fn download_and_extract_zip(url: &str, zip_name: &str) -> io::Result<()> {
 fn ensure_ffmpeg() -> io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        let mut ffmpeg_path = env::current_dir()?;
-        ffmpeg_path.push("ffmpeg.exe");
-
-        let mut ffprobe_path = env::current_dir()?;
-        ffprobe_path.push("ffprobe.exe");
+        let bin_dir = get_bin_dir()?;
+        let ffmpeg_path = bin_dir.join("ffmpeg.exe");
+        let ffprobe_path = bin_dir.join("ffprobe.exe");
 
         if !ffmpeg_path.exists() {
             println!("ffmpeg.exe not found. Downloading via ffbinaries...");

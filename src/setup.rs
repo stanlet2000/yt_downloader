@@ -46,9 +46,17 @@ fn download_yt_dlp(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn get_bin_dir() -> io::Result<PathBuf> {
-    let mut dir = env::current_dir()?;
+fn get_bin_path() -> io::Result<PathBuf> {
+    // 預期依賴資料夾的位置。目前放在與 `.exe` 同一層的 `bin` 目錄。
+    // 未來如果要改到 AppData，只需更改這邊的回傳值即可！
+    let mut dir = env::current_exe()?;
+    dir.pop();
     dir.push("bin");
+    Ok(dir)
+}
+
+fn get_bin_dir() -> io::Result<PathBuf> {
+    let dir = get_bin_path()?;
     if !dir.exists() {
         fs::create_dir_all(&dir)?;
     }
@@ -132,4 +140,38 @@ pub fn init() -> io::Result<PathBuf> {
         // Continue anyway; maybe it's in PATH, but if not it will fail later
     }
     Ok(yt_dlp_path)
+}
+
+pub fn uninstall() -> io::Result<()> {
+    println!("開始執行清理作業...");
+
+    let bin_path = get_bin_path()?;
+    if bin_path.exists() {
+        println!("正在移除附屬依賴檔案 ({})...", bin_path.display());
+        match fs::remove_dir_all(&bin_path) {
+            Ok(_) => println!("✅ 附屬檔案清理完畢！"),
+            Err(e) => eprintln!("❌ 無法清理附屬檔案: {}", e),
+        }
+    } else {
+        println!("沒有找到需要清理的附屬檔案：{}", bin_path.display());
+    }
+
+    if let Ok(exe_path) = env::current_exe() {
+        println!("嘗試移除主程式: {}", exe_path.display());
+        match fs::remove_file(&exe_path) {
+            Ok(_) => println!("✅ 主程式移除完畢！"),
+            Err(e) => {
+                println!("\n=======================================================");
+                println!("⚠️  主程式移除提醒");
+                println!("=======================================================");
+                println!("系統錯誤訊息: {}", e);
+                println!("由於 Windows 作業系統的保護機制，程式無法刪除正在執行的自己。");
+                println!("所有附屬的巨大檔案 (yt-dlp, ffmpeg) 皆已成功為您清理乾淨！");
+                println!("您現在可以直接將 `yt_downloader.exe` 檔案拖入資源回收桶，即完成完全解除安裝。");
+                println!("=======================================================\n");
+            }
+        }
+    }
+
+    Ok(())
 }

@@ -6,10 +6,12 @@ pub fn download_audio(yt_dlp_path: &Path, url: &str, output_dir: Option<&str>) -
     println!("Starting download for {}", url);
     // You might need ffmpeg installed on your system to convert to mp3.
     // If you don't have it, you can remove `--audio-format mp3` or fetch best m4a.
-    // Specify the ffmpeg location explicitly since we put it inside bin/
+    // Extract the parent directory of yt-dlp to find ffmpeg
+    let ffmpeg_dir = yt_dlp_path.parent().unwrap_or(Path::new("bin"));
+
     let mut cmd = Command::new(yt_dlp_path);
     cmd.arg("--ffmpeg-location")
-        .arg("bin")
+        .arg(ffmpeg_dir)
         .arg("--extract-audio")
         .arg("--audio-format")
         .arg("mp3");

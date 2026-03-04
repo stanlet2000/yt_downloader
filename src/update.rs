@@ -127,3 +127,61 @@ pub fn perform_manual_update(repo_owner: &str, repo_name: &str) -> anyhow::Resul
 
     Ok(())
 }
+
+pub fn update_yt_dlp_sync(yt_dlp_path: &Path) -> anyhow::Result<String> {
+    let output = Command::new(yt_dlp_path).arg("-U").output()?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        anyhow::bail!("yt-dlp 更新失敗: {}", String::from_utf8_lossy(&output.stderr))
+    }
+}
+
+pub fn update_app_non_interactive(repo_owner: &str, repo_name: &str) -> anyhow::Result<String> {
+    let current_version_str = env!("CARGO_PKG_VERSION");
+    let release = get_latest_release(repo_owner, repo_name)?;
+
+    let tag_name = release["tag_name"].as_str().ok_or_else(|| anyhow::anyhow!("無效的發布標籤"))?;
+    let latest_version_str = tag_name.trim_start_matches('v');
+
+    let current = semver::Version::parse(current_version_str)?;
+    let latest = semver::Version::parse(latest_version_str)?;
+
+    if latest <= current {
+        return Ok(format!("目前已經是最新版本 (v{})！", current));
+    }
+
+    let assets = release["assets"].as_array().ok_or_else(|| anyhow::anyhow!("找不到最新版本的附件"))?;
+    let mut download_url = None;
+    
+    for asset in assets {
+        if let Some(name) = asset["name"].as_str() {
+            if name == "yt_downloader.exe" {
+                download_url = asset["browser_download_url"].as_str().map(|s| s.to_string());
+                break;
+            }
+        }
+    }
+
+    let download_url = download_url.ok_or_else(|| anyhow::anyhow!("在最新版本中找不到 yt_downloader.exe 執行檔"))?;
+
+    let mut temp_path = env::current_exe()?;
+    temp_path.set_extension("tmp");
+
+    let response = ureq::get(&download_url).call()?;
+    let mut dest = File::create(&temp_path)?;
+    io::copy(&mut response.into_body().into_reader(), &mut dest)?;
+
+    drop(dest);
+
+    match self_replace::self_replace(&temp_path) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&temp_path);
+            Ok(format!("🎉 升級成功！您已經更新至 v{}！請重新啟動程式。", latest))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp_path);
+            anyhow::bail!("替換核心檔案時發生錯誤: {}", e);
+        }
+    }
+}

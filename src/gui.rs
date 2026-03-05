@@ -2,10 +2,21 @@ use eframe::egui;
 use std::sync::mpsc;
 
 pub fn run_gui() -> anyhow::Result<()> {
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .expect("Failed to load icon bytes")
+        .into_rgba8();
+    let (width, height) = img.dimensions();
+    let icon_data = egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([600.0, 400.0])
-            .with_min_inner_size([400.0, 300.0]),
+            .with_min_inner_size([400.0, 300.0])
+            .with_icon(icon_data),
         ..Default::default()
     };
     eframe::run_native(

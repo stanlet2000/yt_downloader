@@ -23,7 +23,8 @@ pub fn run_gui() -> anyhow::Result<()> {
         "YouTube Downloader",
         options,
         Box::new(|cc| Ok(Box::new(YtDownloaderApp::new(cc)))),
-    ).map_err(|e| anyhow::anyhow!("Eframe error: {}", e))
+    )
+    .map_err(|e| anyhow::anyhow!("Eframe error: {}", e))
 }
 
 struct YtDownloaderApp {
@@ -40,7 +41,7 @@ impl YtDownloaderApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Customize egui here with cc.egui_ctx.set_fonts and cc.egui_ctx.set_visuals
         let (tx, rx) = mpsc::channel();
-        
+
         // Spawn background initiation thread
         let tx_clone = tx.clone();
         let ctx = cc.egui_ctx.clone();
@@ -60,7 +61,11 @@ impl YtDownloaderApp {
 
         // Determine default download directory
         let default_dir = directories::UserDirs::new()
-            .and_then(|user_dirs| user_dirs.download_dir().map(|p| p.to_string_lossy().into_owned()))
+            .and_then(|user_dirs| {
+                user_dirs
+                    .download_dir()
+                    .map(|p| p.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| "downloads".to_owned());
 
         Self {
@@ -118,23 +123,26 @@ impl eframe::App for YtDownloaderApp {
             ui.add_space(10.0);
 
             ui.horizontal(|ui| {
-                if ui.add_enabled(!self.is_busy, egui::Button::new("Download Audio")).clicked() {
+                if ui
+                    .add_enabled(!self.is_busy, egui::Button::new("Download Audio"))
+                    .clicked()
+                {
                     if self.url.is_empty() {
                         self.status_message = "Error: URL cannot be empty.".to_string();
                     } else {
                         self.is_busy = true;
                         self.status_message = "Starting download...".to_string();
-                        
+
                         // Start download in a background thread
                         let url = self.url.clone();
                         let dir = self.download_dir.clone();
                         let tx = self.tx.clone();
                         let ctx_clone = ctx.clone();
-                        
+
                         std::thread::spawn(move || {
                             let _ = tx.send("Initializing...".to_string());
                             ctx_clone.request_repaint();
-                            
+
                             // Initialize runtime for download logic which uses async tokio
                             let rt = match tokio::runtime::Runtime::new() {
                                 Ok(rt) => rt,
@@ -144,12 +152,12 @@ impl eframe::App for YtDownloaderApp {
                                     return;
                                 }
                             };
-                            
+
                             rt.block_on(async {
                                 // Setup
                                 let _ = tx.send("Checking setup and yt-dlp...".to_string());
                                 ctx_clone.request_repaint();
-                                
+
                                 let yt_dlp_path = match crate::setup::init() {
                                     Ok(path) => path,
                                     Err(e) => {
@@ -158,16 +166,28 @@ impl eframe::App for YtDownloaderApp {
                                         return;
                                     }
                                 };
-                                
+
                                 // Check for updates in background
                                 crate::update::check_yt_dlp_update(&yt_dlp_path).await;
-                                crate::update::check_main_update(crate::REPO_OWNER, crate::REPO_NAME).await;
-                                
+                                crate::update::check_main_update(
+                                    crate::REPO_OWNER,
+                                    crate::REPO_NAME,
+                                )
+                                .await;
+
                                 let _ = tx.send("Downloading audio...".to_string());
                                 ctx_clone.request_repaint();
-                                
-                                let output_dir_opt = if dir.is_empty() { None } else { Some(dir.as_str()) };
-                                match crate::download::download_audio(&yt_dlp_path, &url, output_dir_opt) {
+
+                                let output_dir_opt = if dir.is_empty() {
+                                    None
+                                } else {
+                                    Some(dir.as_str())
+                                };
+                                match crate::download::download_audio(
+                                    &yt_dlp_path,
+                                    &url,
+                                    output_dir_opt,
+                                ) {
                                     Ok(_) => {
                                         let _ = tx.send("[DONE] Download complete.".to_string());
                                     }
@@ -187,7 +207,10 @@ impl eframe::App for YtDownloaderApp {
             ui.add_space(10.0);
 
             ui.horizontal(|ui| {
-                if ui.add_enabled(!self.is_busy, egui::Button::new("Update yt-dlp")).clicked() {
+                if ui
+                    .add_enabled(!self.is_busy, egui::Button::new("Update yt-dlp"))
+                    .clicked()
+                {
                     self.is_busy = true;
                     self.status_message = "Updating yt-dlp...".to_string();
                     let tx = self.tx.clone();
@@ -202,22 +225,36 @@ impl eframe::App for YtDownloaderApp {
                             }
                         };
                         match crate::update::update_yt_dlp_sync(&yt_dlp_path) {
-                            Ok(msg) => { let _ = tx.send(format!("[DONE] yt-dlp updated: {}", msg.trim())); }
-                            Err(e) => { let _ = tx.send(format!("[ERROR] Update: {}", e)); }
+                            Ok(msg) => {
+                                let _ = tx.send(format!("[DONE] yt-dlp updated: {}", msg.trim()));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(format!("[ERROR] Update: {}", e));
+                            }
                         }
                         ctx_clone.request_repaint();
                     });
                 }
 
-                if ui.add_enabled(!self.is_busy, egui::Button::new("Update App")).clicked() {
+                if ui
+                    .add_enabled(!self.is_busy, egui::Button::new("Update App"))
+                    .clicked()
+                {
                     self.is_busy = true;
                     self.status_message = "Updating App...".to_string();
                     let tx = self.tx.clone();
                     let ctx_clone = ctx.clone();
                     std::thread::spawn(move || {
-                        match crate::update::update_app_non_interactive(crate::REPO_OWNER, crate::REPO_NAME) {
-                            Ok(msg) => { let _ = tx.send(format!("[DONE] {}", msg)); }
-                            Err(e) => { let _ = tx.send(format!("[ERROR] App Update: {}", e)); }
+                        match crate::update::update_app_non_interactive(
+                            crate::REPO_OWNER,
+                            crate::REPO_NAME,
+                        ) {
+                            Ok(msg) => {
+                                let _ = tx.send(format!("[DONE] {}", msg));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(format!("[ERROR] App Update: {}", e));
+                            }
                         }
                         ctx_clone.request_repaint();
                     });
@@ -225,8 +262,10 @@ impl eframe::App for YtDownloaderApp {
 
                 // Push the next button to the right
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = egui::Button::new(egui::RichText::new("Uninstall App").color(egui::Color32::WHITE))
-                        .fill(egui::Color32::from_rgb(200, 50, 50));
+                    let btn = egui::Button::new(
+                        egui::RichText::new("Uninstall App").color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(200, 50, 50));
                     // Double click required to avoid accidental uninstalls? Not strictly needed, but let's just make it a single click for now
                     if ui.add_enabled(!self.is_busy, btn).clicked() {
                         self.is_busy = true;
@@ -236,7 +275,10 @@ impl eframe::App for YtDownloaderApp {
                         std::thread::spawn(move || {
                             match crate::setup::uninstall() {
                                 Ok(_) => {
-                                    let _ = tx.send("[DONE] Uninstalled successfully. Please close the app.".to_string());
+                                    let _ = tx.send(
+                                        "[DONE] Uninstalled successfully. Please close the app."
+                                            .to_string(),
+                                    );
                                 }
                                 Err(e) => {
                                     let _ = tx.send(format!("[ERROR] Uninstall: {}", e));

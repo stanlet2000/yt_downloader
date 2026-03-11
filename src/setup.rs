@@ -87,7 +87,10 @@ fn ensure_yt_dlp() -> io::Result<PathBuf> {
 fn download_and_extract_zip(url: &str, zip_name: &str) -> io::Result<()> {
     println!("Downloading {}...", zip_name);
     let resp = ureq::get(url).call().map_err(|e| {
-        io::Error::new(io::ErrorKind::Other, format!("Failed to download {}: {}", zip_name, e))
+        io::Error::new(
+            io::ErrorKind::Other,
+            format!("Failed to download {}: {}", zip_name, e),
+        )
     })?;
 
     let bin_dir = get_bin_dir()?;
@@ -104,11 +107,18 @@ fn download_and_extract_zip(url: &str, zip_name: &str) -> io::Result<()> {
     println!("Extracting {}...", zip_name);
     let status = Command::new("powershell")
         .arg("-Command")
-        .arg(format!("Expand-Archive -Force -Path '{}' -DestinationPath '{}'", zip_path.display(), bin_dir.display()))
+        .arg(format!(
+            "Expand-Archive -Force -Path '{}' -DestinationPath '{}'",
+            zip_path.display(),
+            bin_dir.display()
+        ))
         .status()?;
 
     if !status.success() {
-        return Err(io::Error::new(io::ErrorKind::Other, "Failed to extract zip file."));
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            "Failed to extract zip file.",
+        ));
     }
 
     // Clean up zip
@@ -128,14 +138,14 @@ fn ensure_ffmpeg() -> io::Result<()> {
             println!("ffmpeg.exe not found. Downloading via ffbinaries...");
             download_and_extract_zip(FFMPEG_URL, "ffmpeg.zip")?;
         }
-        
+
         if !ffprobe_path.exists() {
             println!("ffprobe.exe not found. Downloading via ffbinaries...");
             download_and_extract_zip(FFPROBE_URL, "ffprobe.zip")?;
         }
     }
     // Unix fallback omitted for brevity or assuming system package manager is used.
-    
+
     Ok(())
 }
 
@@ -186,7 +196,7 @@ pub fn uninstall() -> io::Result<()> {
     }
 
     if !cleaned_something {
-         println!("沒有找到需要清理的附屬檔案。");
+        println!("沒有找到需要清理的附屬檔案。");
     }
 
     if let Ok(exe_path) = env::current_exe() {
@@ -200,7 +210,9 @@ pub fn uninstall() -> io::Result<()> {
                 println!("系統錯誤訊息: {}", e);
                 println!("由於 Windows 作業系統的保護機制，程式無法刪除正在執行的自己。");
                 println!("所有附屬的巨大檔案 (yt-dlp, ffmpeg) 皆已成功為您清理乾淨！");
-                println!("您現在可以直接將 `yt_downloader.exe` 檔案拖入資源回收桶，即完成完全解除安裝。");
+                println!(
+                    "您現在可以直接將 `yt_downloader.exe` 檔案拖入資源回收桶，即完成完全解除安裝。"
+                );
                 println!("=======================================================\n");
             }
         }

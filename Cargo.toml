@@ -15,6 +15,7 @@ ureq = "3.2.0"
 eframe = "0.29"
 rfd = "0.15"
 image = "0.24"
+arboard = "3.6.1"
 
 [build-dependencies]
 winres = "0.1"

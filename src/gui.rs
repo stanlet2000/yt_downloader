@@ -39,7 +39,25 @@ struct YtDownloaderApp {
 
 impl YtDownloaderApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Customize egui here with cc.egui_ctx.set_fonts and cc.egui_ctx.set_visuals
+        // 1. 設定中文字型
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "noto_tc".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/NotoSansTC-Regular.ttf")),
+        );
+        // 將中文字型標記為首選
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "noto_tc".to_owned());
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .insert(0, "noto_tc".to_owned());
+        cc.egui_ctx.set_fonts(fonts);
+
         let (tx, rx) = mpsc::channel();
 
         // Spawn background initiation thread
@@ -77,11 +95,9 @@ impl YtDownloaderApp {
             tx,
         }
     }
-}
 
-impl eframe::App for YtDownloaderApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Process messages from background
+    /// 從背景執行緒接收訊息更新狀態
+    fn process_messages(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             if let Some(stripped) = msg.strip_prefix("[DONE] ") {
                 self.status_message = stripped.to_string();
@@ -93,205 +109,252 @@ impl eframe::App for YtDownloaderApp {
                 self.status_message = msg;
             }
         }
+    }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("YouTube Audio Downloader");
-
-            ui.add_space(10.0);
-
-            ui.horizontal(|ui| {
-                ui.label("YouTube URL:");
-                ui.text_edit_singleline(&mut self.url);
-            });
-
-            ui.add_space(5.0);
-
-            ui.horizontal(|ui| {
-                ui.label("Download Destination:");
-                ui.text_edit_singleline(&mut self.download_dir);
-                if ui.button("Browse...").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.download_dir = path.display().to_string();
-                    }
+    /// 通用的文字框右鍵選單邏輯
+    fn render_text_context_menu(ui: &mut egui::Ui, text: &mut String) {
+        if ui.button("剪下 (Cut)").clicked() {
+            ui.output_mut(|o| o.copied_text = text.clone());
+            text.clear();
+            ui.close_menu();
+        }
+        if ui.button("複製 (Copy)").clicked() {
+            ui.output_mut(|o| o.copied_text = text.clone());
+            ui.close_menu();
+        }
+        if ui.button("貼上 (Paste)").clicked() {
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                if let Ok(clipboard_text) = clipboard.get_text() {
+                    // 對於網址輸入，最直覺的方式是直接取代內容
+                    *text = clipboard_text;
                 }
-            });
+            }
+            ui.close_menu();
+        }
+        if ui.button("清除 (Clear)").clicked() {
+            text.clear();
+            ui.close_menu();
+        }
+    }
 
-            ui.add_space(10.0);
+    /// 繪製輸入區塊 (URL與下載路徑)
+    fn render_input_section(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("YouTube URL:");
+            let response = ui.text_edit_singleline(&mut self.url);
+            
+            // 加入右鍵選單
+            let url_ref = &mut self.url;
+            response.context_menu(|ui| Self::render_text_context_menu(ui, url_ref));
+        });
 
-            ui.separator();
+        ui.add_space(5.0);
 
-            ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label("下載目的地:");
+            let response = ui.text_edit_singleline(&mut self.download_dir);
+            
+            // 下載路徑同樣加入右鍵選單
+            let dir_ref = &mut self.download_dir;
+            response.context_menu(|ui| Self::render_text_context_menu(ui, dir_ref));
 
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!self.is_busy, egui::Button::new("Download Audio"))
-                    .clicked()
-                {
-                    if self.url.is_empty() {
-                        self.status_message = "Error: URL cannot be empty.".to_string();
-                    } else {
-                        self.is_busy = true;
-                        self.status_message = "Starting download...".to_string();
+            if ui.button("瀏覽...").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.download_dir = path.display().to_string();
+                }
+            }
+        });
+    }
 
-                        // Start download in a background thread
-                        let url = self.url.clone();
-                        let dir = self.download_dir.clone();
-                        let tx = self.tx.clone();
-                        let ctx_clone = ctx.clone();
+    /// 繪製下載按鈕及處理邏輯
+    fn render_download_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.is_busy, egui::Button::new("開始下載 (Download Audio)"))
+                .clicked()
+            {
+                if self.url.is_empty() {
+                    self.status_message = "Error: URL cannot be empty.".to_string();
+                } else {
+                    self.is_busy = true;
+                    self.status_message = "Starting download...".to_string();
 
-                        std::thread::spawn(move || {
-                            let _ = tx.send("Initializing...".to_string());
+                    // Start download in a background thread
+                    let url = self.url.clone();
+                    let dir = self.download_dir.clone();
+                    let tx = self.tx.clone();
+                    let ctx_clone = ctx.clone();
+
+                    std::thread::spawn(move || {
+                        let _ = tx.send("Initializing...".to_string());
+                        ctx_clone.request_repaint();
+
+                        let rt = match tokio::runtime::Runtime::new() {
+                            Ok(rt) => rt,
+                            Err(e) => {
+                                let _ = tx.send(format!("[ERROR] Runtime: {}", e));
+                                ctx_clone.request_repaint();
+                                return;
+                            }
+                        };
+
+                        rt.block_on(async {
+                            let _ = tx.send("Checking setup and yt-dlp...".to_string());
                             ctx_clone.request_repaint();
 
-                            // Initialize runtime for download logic which uses async tokio
-                            let rt = match tokio::runtime::Runtime::new() {
-                                Ok(rt) => rt,
+                            let yt_dlp_path = match crate::setup::init() {
+                                Ok(path) => path,
                                 Err(e) => {
-                                    let _ = tx.send(format!("[ERROR] Runtime: {}", e));
+                                    let _ = tx.send(format!("[ERROR] Setup: {}", e));
                                     ctx_clone.request_repaint();
                                     return;
                                 }
                             };
 
-                            rt.block_on(async {
-                                // Setup
-                                let _ = tx.send("Checking setup and yt-dlp...".to_string());
-                                ctx_clone.request_repaint();
+                            crate::update::check_yt_dlp_update(&yt_dlp_path).await;
+                            crate::update::check_main_update(
+                                crate::REPO_OWNER,
+                                crate::REPO_NAME,
+                            )
+                            .await;
 
-                                let yt_dlp_path = match crate::setup::init() {
-                                    Ok(path) => path,
-                                    Err(e) => {
-                                        let _ = tx.send(format!("[ERROR] Setup: {}", e));
-                                        ctx_clone.request_repaint();
-                                        return;
-                                    }
-                                };
+                            let _ = tx.send("Downloading audio...".to_string());
+                            ctx_clone.request_repaint();
 
-                                // Check for updates in background
-                                crate::update::check_yt_dlp_update(&yt_dlp_path).await;
-                                crate::update::check_main_update(
-                                    crate::REPO_OWNER,
-                                    crate::REPO_NAME,
-                                )
-                                .await;
-
-                                let _ = tx.send("Downloading audio...".to_string());
-                                ctx_clone.request_repaint();
-
-                                let output_dir_opt = if dir.is_empty() {
-                                    None
-                                } else {
-                                    Some(dir.as_str())
-                                };
-                                match crate::download::download_audio(
-                                    &yt_dlp_path,
-                                    &url,
-                                    output_dir_opt,
-                                ) {
-                                    Ok(_) => {
-                                        let _ = tx.send("[DONE] Download complete.".to_string());
-                                    }
-                                    Err(e) => {
-                                        let _ = tx.send(format!("[ERROR] Download: {}", e));
-                                    }
+                            let output_dir_opt = if dir.is_empty() { None } else { Some(dir.as_str()) };
+                            match crate::download::download_audio(&yt_dlp_path, &url, output_dir_opt) {
+                                Ok(_) => {
+                                    let _ = tx.send("[DONE] Download complete.".to_string());
                                 }
-                                ctx_clone.request_repaint();
-                            });
+                                Err(e) => {
+                                    let _ = tx.send(format!("[ERROR] Download: {}", e));
+                                }
+                            }
+                            ctx_clone.request_repaint();
                         });
+                    });
+                }
+            }
+        });
+    }
+
+    /// 繪製更新系統按鈕區塊
+    fn render_update_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.is_busy, egui::Button::new("更新 yt-dlp"))
+                .clicked()
+            {
+                self.is_busy = true;
+                self.status_message = "Updating yt-dlp...".to_string();
+                let tx = self.tx.clone();
+                let ctx_clone = ctx.clone();
+                std::thread::spawn(move || {
+                    let yt_dlp_path = match crate::setup::init() {
+                        Ok(path) => path,
+                        Err(e) => {
+                            let _ = tx.send(format!("[ERROR] Init: {}", e));
+                            ctx_clone.request_repaint();
+                            return;
+                        }
+                    };
+                    match crate::update::update_yt_dlp_sync(&yt_dlp_path) {
+                        Ok(msg) => {
+                            let _ = tx.send(format!("[DONE] yt-dlp updated: {}", msg.trim()));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(format!("[ERROR] Update: {}", e));
+                        }
                     }
+                    ctx_clone.request_repaint();
+                });
+            }
+
+            if ui
+                .add_enabled(!self.is_busy, egui::Button::new("更新主程式"))
+                .clicked()
+            {
+                self.is_busy = true;
+                self.status_message = "Updating App...".to_string();
+                let tx = self.tx.clone();
+                let ctx_clone = ctx.clone();
+                std::thread::spawn(move || {
+                    match crate::update::update_app_non_interactive(
+                        crate::REPO_OWNER,
+                        crate::REPO_NAME,
+                    ) {
+                        Ok(msg) => {
+                            let _ = tx.send(format!("[DONE] {}", msg));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(format!("[ERROR] App Update: {}", e));
+                        }
+                    }
+                    ctx_clone.request_repaint();
+                });
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let btn = egui::Button::new(
+                    egui::RichText::new("移除程式 (Uninstall)").color(egui::Color32::WHITE),
+                )
+                .fill(egui::Color32::from_rgb(200, 50, 50));
+                
+                if ui.add_enabled(!self.is_busy, btn).clicked() {
+                    self.is_busy = true;
+                    self.status_message = "Uninstalling Application...".to_string();
+                    let tx = self.tx.clone();
+                    let ctx_clone = ctx.clone();
+                    std::thread::spawn(move || {
+                        match crate::setup::uninstall() {
+                            Ok(_) => {
+                                let _ = tx.send(
+                                    "[DONE] Uninstalled successfully. Please close the app."
+                                        .to_string(),
+                                );
+                            }
+                            Err(e) => {
+                                let _ = tx.send(format!("[ERROR] Uninstall: {}", e));
+                            }
+                        }
+                        ctx_clone.request_repaint();
+                    });
                 }
             });
+        });
+    }
+}
+
+impl eframe::App for YtDownloaderApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 先處理來自背景的訊息
+        self.process_messages();
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("YouTube Audio Downloader");
+            ui.add_space(10.0);
+
+            // 1. 繪製輸入與路徑選擇
+            self.render_input_section(ui);
 
             ui.add_space(10.0);
             ui.separator();
             ui.add_space(10.0);
 
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!self.is_busy, egui::Button::new("Update yt-dlp"))
-                    .clicked()
-                {
-                    self.is_busy = true;
-                    self.status_message = "Updating yt-dlp...".to_string();
-                    let tx = self.tx.clone();
-                    let ctx_clone = ctx.clone();
-                    std::thread::spawn(move || {
-                        let yt_dlp_path = match crate::setup::init() {
-                            Ok(path) => path,
-                            Err(e) => {
-                                let _ = tx.send(format!("[ERROR] Init: {}", e));
-                                ctx_clone.request_repaint();
-                                return;
-                            }
-                        };
-                        match crate::update::update_yt_dlp_sync(&yt_dlp_path) {
-                            Ok(msg) => {
-                                let _ = tx.send(format!("[DONE] yt-dlp updated: {}", msg.trim()));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(format!("[ERROR] Update: {}", e));
-                            }
-                        }
-                        ctx_clone.request_repaint();
-                    });
-                }
+            // 2. 繪製下載控制區
+            self.render_download_section(ui, ctx);
 
-                if ui
-                    .add_enabled(!self.is_busy, egui::Button::new("Update App"))
-                    .clicked()
-                {
-                    self.is_busy = true;
-                    self.status_message = "Updating App...".to_string();
-                    let tx = self.tx.clone();
-                    let ctx_clone = ctx.clone();
-                    std::thread::spawn(move || {
-                        match crate::update::update_app_non_interactive(
-                            crate::REPO_OWNER,
-                            crate::REPO_NAME,
-                        ) {
-                            Ok(msg) => {
-                                let _ = tx.send(format!("[DONE] {}", msg));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(format!("[ERROR] App Update: {}", e));
-                            }
-                        }
-                        ctx_clone.request_repaint();
-                    });
-                }
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(10.0);
 
-                // Push the next button to the right
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = egui::Button::new(
-                        egui::RichText::new("Uninstall App").color(egui::Color32::WHITE),
-                    )
-                    .fill(egui::Color32::from_rgb(200, 50, 50));
-                    // Double click required to avoid accidental uninstalls? Not strictly needed, but let's just make it a single click for now
-                    if ui.add_enabled(!self.is_busy, btn).clicked() {
-                        self.is_busy = true;
-                        self.status_message = "Uninstalling Application...".to_string();
-                        let tx = self.tx.clone();
-                        let ctx_clone = ctx.clone();
-                        std::thread::spawn(move || {
-                            match crate::setup::uninstall() {
-                                Ok(_) => {
-                                    let _ = tx.send(
-                                        "[DONE] Uninstalled successfully. Please close the app."
-                                            .to_string(),
-                                    );
-                                }
-                                Err(e) => {
-                                    let _ = tx.send(format!("[ERROR] Uninstall: {}", e));
-                                }
-                            }
-                            ctx_clone.request_repaint();
-                        });
-                    }
-                });
-            });
+            // 3. 繪製更新系統按鈕
+            self.render_update_section(ui, ctx);
 
             ui.add_space(20.0);
-            ui.label(format!("Status: {}", self.status_message));
+            
+            // 4. 底部狀態列
+            ui.label(format!("狀態 (Status): {}", self.status_message));
         });
     }
 }

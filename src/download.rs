@@ -2,7 +2,12 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-pub fn download_audio(yt_dlp_path: &Path, url: &str, output_dir: Option<&str>) -> io::Result<()> {
+pub fn download_audio(
+    yt_dlp_path: &Path,
+    url: &str,
+    output_dir: Option<&str>,
+    download_playlist: bool,
+) -> io::Result<()> {
     println!("Starting download for {}", url);
     // You might need ffmpeg installed on your system to convert to mp3.
     // If you don't have it, you can remove `--audio-format mp3` or fetch best m4a.
@@ -15,6 +20,12 @@ pub fn download_audio(yt_dlp_path: &Path, url: &str, output_dir: Option<&str>) -
         .arg("--extract-audio")
         .arg("--audio-format")
         .arg("mp3");
+
+    if download_playlist {
+        cmd.arg("--yes-playlist");
+    } else {
+        cmd.arg("--no-playlist");
+    }
 
     if let Some(dir) = output_dir {
         cmd.arg("-P").arg(dir);

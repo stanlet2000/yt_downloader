@@ -30,6 +30,7 @@ pub fn run_gui() -> anyhow::Result<()> {
 struct YtDownloaderApp {
     url: String,
     download_dir: String,
+    download_playlist: bool,
     status_message: String,
     is_busy: bool,
     // Channel to receive updates from background threads
@@ -89,6 +90,7 @@ impl YtDownloaderApp {
         Self {
             url: String::new(),
             download_dir: default_dir,
+            download_playlist: false,
             status_message: "Starting up...".to_owned(),
             is_busy: true, // Lock UI while setting up
             rx,
@@ -150,6 +152,14 @@ impl YtDownloaderApp {
 
         ui.add_space(5.0);
 
+        // 新增播放清單控制選項
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.download_playlist, "包含整個播放清單 (Download Playlist)");
+            ui.label("ℹ").on_hover_text("若未勾選，預期會自動略過播放清單，僅下載連結內的主影片，以防止長時間大量下載。");
+        });
+
+        ui.add_space(5.0);
+
         ui.horizontal(|ui| {
             ui.label("下載目的地:");
             let response = ui.text_edit_singleline(&mut self.download_dir);
@@ -182,6 +192,7 @@ impl YtDownloaderApp {
                     // Start download in a background thread
                     let url = self.url.clone();
                     let dir = self.download_dir.clone();
+                    let download_playlist = self.download_playlist;
                     let tx = self.tx.clone();
                     let ctx_clone = ctx.clone();
 
@@ -222,7 +233,7 @@ impl YtDownloaderApp {
                             ctx_clone.request_repaint();
 
                             let output_dir_opt = if dir.is_empty() { None } else { Some(dir.as_str()) };
-                            match crate::download::download_audio(&yt_dlp_path, &url, output_dir_opt) {
+                            match crate::download::download_audio(&yt_dlp_path, &url, output_dir_opt, download_playlist) {
                                 Ok(_) => {
                                     let _ = tx.send("[DONE] Download complete.".to_string());
                                 }

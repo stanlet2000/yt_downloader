@@ -43,7 +43,9 @@ pub async fn run_cli(args: Vec<String>) -> anyhow::Result<()> {
     update::check_yt_dlp_update(&yt_dlp_path).await;
     update::check_main_update(crate::REPO_OWNER, crate::REPO_NAME).await;
 
-    if let Err(e) = download::download_audio(&yt_dlp_path, url, output_dir, false) {
+    if let Err(e) = download::download_audio(&yt_dlp_path, url, output_dir, false, |line| {
+        println!("{}", line);
+    }) {
         eprintln!("Error running yt-dlp: {}", e);
         std::process::exit(1);
     }
